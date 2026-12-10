@@ -1,3 +1,17 @@
 {
-  "characters": []
+  "characters": [
+    {
+      "id": "1",
+      "name": "모취야",
+      "author": "poke86",
+      "description": "모취모취 움직입니다.",
+      "license": "CC0-1.0",
+      "kind": "vrm",
+      "preview": "preview.webp",
+      "model": {
+        "size": 2191592,
+        "sha256": "452a831f6e6002d434239772184f38b1f85ddbd017b0db042426fb37207bc48d"
+      }
+    }
+  ]
 }
