@@ -1,0 +1,4 @@
+# esbuild's install script only re-checks its binary, which pnpm already
+# installs through the platform package
+allowBuilds:
+  esbuild: false

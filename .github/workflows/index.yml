@@ -1,0 +1,45 @@
+# Rebuilds index.json, which the app reads to list the gallery, whenever a
+# character lands on main. Its own commit uses GITHUB_TOKEN, so it does not
+# trigger this workflow again.
+name: Index
+
+on:
+  push:
+    branches: [main]
+    paths: ["characters/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: index
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      # The newest main, not the commit that triggered this run: runs queue up
+      # one after another, and a run started by an earlier merge would miss the
+      # index commit the run before it pushed, so its own push would be refused
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python scripts/gallery.py index
+
+      - name: Commit
+        run: |
+          if git diff --quiet -- index.json; then
+            echo "index.json unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json
+          git commit -m "Update index.json"
+          git push

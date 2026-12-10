@@ -1,0 +1,61 @@
+name: 캐릭터 제출 / Submit a character
+description: 데스크톱 메이트 캐릭터를 갤러리에 올립니다 / Share a desktop mate character in the gallery
+title: "[캐릭터] "
+labels: ["submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Agent Toast 설정의 메이트 탭에서 캐릭터 카드의 공유 버튼을 누르면 다운로드 폴더에 zip 파일이 생깁니다. 그 파일을 아래 칸에 끌어다 놓아 주세요.
+        In the mate tab of the Agent Toast settings, the share button on a character card puts a zip in your Downloads folder. Drag that file into the box below.
+
+        3D(VRM) 캐릭터는 모델 정보에서 재배포를 허용한 모델만 받습니다. 모션 파일은 함께 올라가지 않습니다.
+        A 3D (VRM) character must allow redistribution in its own model info. Motion files are not shared.
+
+        메인테이너가 확인한 뒤 갤러리에 등록됩니다. 제출한 이슈 번호가 캐릭터 id가 됩니다.
+        A maintainer reviews it before it goes into the gallery. The issue number becomes the character's id.
+  - type: input
+    id: name
+    attributes:
+      label: 캐릭터 이름 / Name
+      description: 갤러리 카드와 받은 사람의 캐릭터 목록에 보이는 이름 (40자 이내) / Shown on the gallery card and in the downloader's list (up to 40 characters)
+    validations:
+      required: true
+  - type: input
+    id: author
+    attributes:
+      label: 작가 / Author
+      description: 카드에 표시할 작가 이름 (40자 이내) / Author name shown on the card (up to 40 characters)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 소개 / Description
+      description: 한두 줄 소개 (200자 이내, 선택) / A line or two (up to 200 characters, optional)
+  - type: dropdown
+    id: license
+    attributes:
+      label: 라이선스 / License
+      description: 받은 사람이 이 캐릭터를 어디까지 쓸 수 있는지 / What people who download it may do with it
+      options:
+        - CC0-1.0 · 조건 없이 자유롭게 / No conditions
+        - CC-BY-4.0 · 출처 표시 / Attribution
+        - CC-BY-NC-4.0 · 출처 표시, 비상업 / Attribution, non-commercial
+        - gallery-only · 갤러리 배포만 허용, 다른 곳에 재배포 금지 / Gallery only, no redistribution elsewhere
+    validations:
+      required: true
+  - type: textarea
+    id: zip
+    attributes:
+      label: 캐릭터 zip / Character zip
+      description: 공유 버튼으로 만든 zip 파일을 여기에 끌어다 놓으세요 / Drag the zip made by the share button here
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: 권리 확인 / Rights
+      options:
+        - label: 직접 만들었거나, 고른 라이선스로 배포할 권리가 있습니다 / I made this, or have the right to share it under the chosen license
+          required: true

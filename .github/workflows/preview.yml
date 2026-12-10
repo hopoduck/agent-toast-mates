@@ -1,0 +1,117 @@
+# Posts a preview of a submission as a bot comment: the mood images side by
+# side, with the same checks the import runs, so the submitter sees problems
+# before a maintainer looks. Editing the issue (a new zip) redraws it in the
+# same comment, and reopening a closed one draws it again. The image is an
+# asset of the `previews` release, not a commit, so previews leave no history;
+# a submission closed without being accepted has its asset removed.
+name: Preview submission
+
+on:
+  issues:
+    types: [opened, edited, reopened, closed]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: preview-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
+  ISSUE_NUMBER: ${{ github.event.issue.number }}
+
+jobs:
+  preview:
+    # Only open issues: editing a closed one must not bring back a deleted preview
+    if: >-
+      github.event.action != 'closed'
+      && github.event.issue.state == 'open'
+      && contains(github.event.issue.labels.*.name, 'submission')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r scripts/requirements.txt
+
+      # The 3D renderer (renderer/). It draws in the runner's preinstalled Chrome,
+      # so no browser is downloaded
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: renderer/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: renderer/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: renderer
+
+      # The issue body is untrusted text: it reaches the script only through an
+      # environment variable, never through the shell command line
+      - name: Check and draw
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The run id keeps a browser from showing the previous drawing after an edit
+          IMAGE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/previews/${{ github.event.issue.number }}.webp?v=${{ github.run_id }}
+        run: >-
+          python scripts/gallery.py preview --issue "$ISSUE_NUMBER"
+          --out preview.webp --report preview.md --image-url "$IMAGE_URL"
+
+      - name: Upload
+        if: hashFiles('preview.webp') != ''
+        run: |
+          # Another submission's run may create it at the same moment; losing
+          # that race is fine as long as the release exists afterwards
+          if ! gh release view previews >/dev/null 2>&1; then
+            gh release create previews --prerelease --title previews \
+              --notes "Submission previews posted by the bot. Not a release." \
+              || gh release view previews >/dev/null
+          fi
+          cp preview.webp "$ISSUE_NUMBER.webp"
+          gh release upload previews "$ISSUE_NUMBER.webp" --clobber
+
+      - name: Comment
+        run: |
+          id=$(gh api "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- agent-toast-preview -->"))) | .id' \
+            | tail -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@preview.md >/dev/null
+          else
+            gh issue comment "$ISSUE_NUMBER" --body-file preview.md
+          fi
+
+  # A submission closed without being imported loses its preview, and the
+  # model a failed import may have uploaded. Whether it was imported is read
+  # from main, not from how the issue was closed: anyone, the submitter
+  # included, can close it as completed. An imported one keeps both; its
+  # issue still shows the preview, and the gallery downloads the model
+  cleanup:
+    if: >-
+      github.event.action == 'closed'
+      && contains(github.event.issue.labels.*.name, 'submission')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          if out=$(gh api "repos/$GH_REPO/contents/characters/$ISSUE_NUMBER" --silent 2>&1); then
+            echo "characters/$ISSUE_NUMBER is in the gallery; keeping its files"
+            exit 0
+          fi
+          # Only a clear "not there" deletes: a failed check must never remove
+          # the model of a character the gallery lists
+          if ! grep -q "HTTP 404" <<<"$out"; then
+            echo "could not check main: $out" >&2
+            exit 1
+          fi
+          gh release delete-asset previews "$ISSUE_NUMBER.webp" --yes || true
+          gh release delete-asset models "$ISSUE_NUMBER.vrm" --yes || true

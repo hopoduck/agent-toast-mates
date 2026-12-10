@@ -1,0 +1,4 @@
+__pycache__/
+import-report.md
+node_modules/
+renderer/dist/

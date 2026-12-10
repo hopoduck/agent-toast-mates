@@ -1,0 +1,119 @@
+# A maintainer adds the `approved` label to a submission issue; this downloads
+# the attached zip, checks it and puts characters/<issue number>/ and the
+# rebuilt index.json straight onto main, then closes the issue. The review is
+# the issue itself: its preview comment (preview.yml) shows what goes in.
+# Only people with triage access or more can add labels, so a submitter
+# cannot approve their own submission.
+name: Import submission
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: import-${{ github.event.issue.number }}
+
+jobs:
+  import:
+    if: github.event.label.name == 'approved' && contains(github.event.issue.labels.*.name, 'submission')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r scripts/requirements.txt
+
+      # The 3D renderer draws a 3D character's card image (see preview.yml)
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: renderer/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: renderer/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: renderer
+
+      # The issue body is untrusted text: it reaches the script only through an
+      # environment variable, never through the shell command line
+      - name: Import
+        id: import
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python scripts/gallery.py import --issue "$ISSUE_NUMBER"
+          --report import-report.md --model-out "$RUNNER_TEMP/$ISSUE_NUMBER.vrm"
+
+      # A 3D model is a release asset, not a commit, so it never enters the
+      # history. It goes up before the commit, so main never lists a model
+      # that is not there yet
+      - name: Upload model
+        run: |
+          model="$RUNNER_TEMP/$ISSUE_NUMBER.vrm"
+          [ -f "$model" ] || exit 0
+          if ! gh release view models >/dev/null 2>&1; then
+            gh release create models --prerelease --title models \
+              --notes "3D models of the gallery characters, one asset per character id." \
+              || gh release view models >/dev/null
+          fi
+          gh release upload models "$model" --clobber
+
+      # A push made with GITHUB_TOKEN wakes no other workflow, so index.json is
+      # rebuilt here rather than by index.yml. Another approval may push in
+      # between: then start again from the new main, since two index.json
+      # rebuilds cannot be merged line by line
+      - name: Commit to main
+        env:
+          CHARACTER_NAME: ${{ steps.import.outputs.name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -r "characters/$ISSUE_NUMBER" "$RUNNER_TEMP/character"
+          for attempt in 1 2 3 4 5; do
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            rm -rf "characters/$ISSUE_NUMBER"
+            cp -r "$RUNNER_TEMP/character" "characters/$ISSUE_NUMBER"
+            python scripts/gallery.py index
+            git add "characters/$ISSUE_NUMBER" index.json
+            git commit -q -m "Add character #$ISSUE_NUMBER: $CHARACTER_NAME"
+            if git push -q origin HEAD:main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "main kept moving; gave up after 5 attempts" >&2
+          exit 1
+
+      - name: Close the issue
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --body-file import-report.md
+          gh issue close "$ISSUE_NUMBER" --reason completed
+
+      - name: Report failure
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -s import-report.md ] && grep -q "Could not import" import-report.md; then
+            gh issue comment "$ISSUE_NUMBER" --body-file import-report.md
+          else
+            gh issue comment "$ISSUE_NUMBER" --body "Import failed unexpectedly. Log: $RUN_URL"
+          fi
+          gh issue edit "$ISSUE_NUMBER" --remove-label approved
