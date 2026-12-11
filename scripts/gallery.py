@@ -72,8 +72,10 @@ ATTACHMENT = re.compile(
 class Report:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    # Facts for the maintainer, such as what a model says about itself
-    notes: list[str] = field(default_factory=list)
+    # What the form says (name, author, license): what the gallery will show
+    submission: dict | None = None
+    # What a 3D model says about itself (`vrm_meta`), for the maintainer
+    model: dict | None = None
 
     def error(self, message: str) -> None:
         self.errors.append(message)
@@ -194,7 +196,7 @@ def vrm_meta(model: bytes) -> dict | None:
         authors = meta.get("authors") or []
         return {
             "title": str(meta.get("name", "")),
-            "authors": ", ".join(map(str, authors)) if isinstance(authors, list) else str(authors),
+            "authors": [str(a) for a in authors] if isinstance(authors, list) else [str(authors)],
             "license": str(meta.get("licenseUrl", "")),
             "redistribution": meta.get("allowRedistribution") is True,
         }
@@ -204,7 +206,7 @@ def vrm_meta(model: bytes) -> dict | None:
         other = str(meta.get("otherLicenseUrl", ""))
         return {
             "title": str(meta.get("title", "")),
-            "authors": str(meta.get("author", "")),
+            "authors": [str(meta["author"])] if meta.get("author") else [],
             "license": f"{name} {other}".strip(),
             "redistribution": name != "Redistribution_Prohibited",
         }
@@ -213,17 +215,39 @@ def vrm_meta(model: bytes) -> dict | None:
 
 def check_model(model: bytes, report: Report) -> dict | None:
     """Refuses a model that is not VRM or whose own licence forbids passing it
-    on, and notes what it says about itself for the maintainer."""
+    on, and keeps what it says about itself for the maintainer."""
     meta = vrm_meta(model)
     if meta is None:
         report.error("the model is not a VRM file")
         return None
-    report.notes.append(f"제목 / Title: {meta['title'] or '-'}")
-    report.notes.append(f"작가 / Authors: {meta['authors'] or '-'}")
-    report.notes.append(f"모델 라이선스 / Model license: {meta['license'] or '-'}")
+    report.model = meta
     if not meta["redistribution"]:
         report.error("the model's own license does not allow redistribution")
     return meta
+
+
+def author_differs(meta: dict, author: str) -> bool:
+    """True when the submitted author is none of the model's own authors.
+    Case and spacing are ignored. Licences are not compared: a VRM 1.0 model
+    names the VRM licence URL and spells its terms out field by field, which
+    maps onto none of the gallery's choices."""
+    def key(s: str) -> str:
+        return "".join(s.split()).casefold()
+
+    return key(author) not in {key(a) for a in meta["authors"]}
+
+
+def model_meta_lines(meta: dict) -> list[str]:
+    """The model's own meta, folded: a reference, not what the gallery shows."""
+    return [
+        "<details><summary>모델 파일에 적힌 정보 (참고) / Model meta</summary>",
+        "",
+        f"- 제목 / Title: {meta['title'] or '-'}",
+        f"- 작가 / Authors: {', '.join(meta['authors']) or '-'}",
+        f"- 라이선스 / License: {meta['license'] or '-'}",
+        "",
+        "</details>",
+    ]
 
 
 def validate_character(folder: Path) -> Report:
@@ -432,6 +456,7 @@ def fetch_submission(body: str, fetch=download) -> tuple[Report, dict, bytes | N
         "description": fields.get(FIELD_DESCRIPTION, "").strip(),
         "license": license_of(fields.get(FIELD_LICENSE, "")),
     }
+    report.submission = manifest
     data = None
     match = ATTACHMENT.search(fields.get(FIELD_ZIP, ""))
     if not match:
@@ -687,6 +712,10 @@ def render_preview_report(report: Report, image_url: str | None) -> str:
     lines = [PREVIEW_MARKER, "### 미리보기 / Preview", ""]
     if image_url:
         lines += [f"![preview]({image_url})", ""]
+    sub = report.submission
+    if sub:
+        # What the gallery card will show, ahead of anything the model says
+        lines += [f"**{sub['name'] or '-'}** · 작가 {sub['author'] or '-'} · {sub['license'] or '-'}", ""]
     if report.errors:
         lines.append("**고쳐야 할 문제 / Problems to fix**")
         lines += [f"- {e}" for e in report.errors]
@@ -694,14 +723,17 @@ def render_preview_report(report: Report, image_url: str | None) -> str:
         lines.append("이슈를 수정해 zip을 다시 올리면 다시 확인합니다. / Edit the issue with a new zip to check again.")
     else:
         lines.append("자동 검사를 통과했습니다. 메인테이너의 확인을 기다려 주세요. / Passed the automatic checks; a maintainer will review it.")
+    if report.model and sub and author_differs(report.model, sub["author"]):
+        lines.append("")
+        lines.append("> ⚠ 모델 파일에 적힌 작가가 제출한 작가와 다릅니다. 승인 전에 모델의 출처를 확인해 주세요.")
+        lines.append("> The model's own author differs from the submitted one.")
     if report.warnings:
         lines.append("")
         lines.append("**참고 / Warnings**")
         lines += [f"- {w}" for w in report.warnings]
-    if report.notes:
+    if report.model:
         lines.append("")
-        lines.append("**모델 정보 / Model**")
-        lines += [f"- {n}" for n in report.notes]
+        lines += model_meta_lines(report.model)
     return "\n".join(lines) + "\n"
 
 
@@ -723,13 +755,13 @@ def render_report(report: Report, issue: int, manifest: dict | None, root: Path)
             folder = root / "characters" / str(issue)
             files = sorted((p.name for p in folder.iterdir() if is_mood_file(p.name)), key=mood_order)
             lines.append("Files: " + ", ".join(f"`{f}`" for f in files))
-    if report.notes:
-        lines.append("")
-        lines += [f"- {n}" for n in report.notes]
     if report.warnings:
         lines.append("")
         lines.append("Warnings:")
         lines += [f"- {w}" for w in report.warnings]
+    if report.model:
+        lines.append("")
+        lines += model_meta_lines(report.model)
     return "\n".join(lines) + "\n"
 
 

@@ -231,10 +231,37 @@ class ModelPreviewTest(unittest.TestCase):
         )
         self.assertEqual(seen, [vrm()])
         self.assertEqual(report.errors, [])
-        self.assertIn("작가 / Authors: toaster", report.notes)
+        self.assertEqual(report.model["authors"], ["toaster"])
         with Image.open(io.BytesIO(image)) as webp:
             self.assertEqual(webp.n_frames, 3)
             self.assertEqual(webp.width, gallery.GAP + len(gallery.MOODS) * (gallery.CELL_W + gallery.GAP))
+
+    def test_the_comment_leads_with_the_submission_and_folds_the_model_meta(self):
+        report, _ = self.preview({"x.vrm": vrm()})
+        text = gallery.render_preview_report(report, None)
+        self.assertIn("**냥이** · 작가 tester · CC-BY-4.0", text)
+        self.assertIn("<details><summary>모델 파일에 적힌 정보 (참고)", text)
+        self.assertIn("- 작가 / Authors: toaster", text)
+        self.assertLess(text.index("작가 tester"), text.index("<details>"))
+
+    def test_an_author_other_than_the_models_own_is_flagged(self):
+        report, _ = self.preview({"x.vrm": vrm()})
+        self.assertIn("⚠", gallery.render_preview_report(report, None))
+        self.assertEqual(report.errors, [])
+
+    def test_the_models_own_author_is_matched_ignoring_case_and_spacing(self):
+        for model in (vrm(), vrm(0)):
+            report, _ = self.preview({"x.vrm": model}, **{gallery.FIELD_AUTHOR: " Toast er"})
+            self.assertNotIn("⚠", gallery.render_preview_report(report, None))
+
+    def test_a_2d_preview_has_no_model_meta(self):
+        report, _ = gallery.preview_submission(
+            42, issue_body(), fetch=lambda url: zip_of({"idle.png": sprite()})
+        )
+        text = gallery.render_preview_report(report, None)
+        self.assertIn("**냥이** · 작가 tester", text)
+        self.assertNotIn("<details>", text)
+        self.assertNotIn("⚠", text)
 
     def test_motion_files_and_extra_models_only_warn(self):
         report, _ = self.preview({"b.vrm": vrm(), "a.vrm": vrm(), "idle.vrma": b"m"})
